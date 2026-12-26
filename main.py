@@ -56,34 +56,46 @@ def solve_one(U, masks_in):
             c |= masks[i]
         conflict[e] = c
 
-    # fractional dual prices, rarest element first
-    price = [0.0] * U
-    load = [0.0] * M
-    for e in rare_order:
-        slack = 1.0
-        for i in cover[e]:
-            s = 1.0 - load[i]
-            if s < slack:
-                slack = s
-        if slack > 0.0:
-            price[e] = slack
+    # fractional dual prices, two pricing orders; bound is the max
+    def make_prices(order):
+        price = [0.0] * U
+        load = [0.0] * M
+        for e in order:
+            slack = 1.0
             for i in cover[e]:
-                load[i] += slack
+                s = 1.0 - load[i]
+                if s < slack:
+                    slack = s
+            if slack > 0.0:
+                price[e] = slack
+                for i in cover[e]:
+                    load[i] += slack
+        return price
+
+    shuffled = sorted(range(U), key=lambda e: (rarity[e] * 2654435761 + e * 40503) & 0xFFFF)
+    price_sets = [make_prices(rare_order), make_prices(shuffled)]
     # byte tables of price sums for O(U/8) bound reads
     tables = []
-    for shift in range(0, U, 8):
-        tab = [0.0] * 256
-        for v in range(1, 256):
-            b = v & -v
-            e = shift + b.bit_length() - 1
-            tab[v] = tab[v ^ b] + (price[e] if e < U else 0.0)
-        tables.append((shift, tab))
+    for price in price_sets:
+        tabs = []
+        for shift in range(0, U, 8):
+            tab = [0.0] * 256
+            for v in range(1, 256):
+                b = v & -v
+                e = shift + b.bit_length() - 1
+                tab[v] = tab[v ^ b] + (price[e] if e < U else 0.0)
+            tabs.append((shift, tab))
+        tables.append(tabs)
 
     def price_sum(uncovered):
-        total = 0.0
-        for shift, tab in tables:
-            total += tab[(uncovered >> shift) & 255]
-        return total
+        best_total = 0.0
+        for tabs in tables:
+            total = 0.0
+            for shift, tab in tabs:
+                total += tab[(uncovered >> shift) & 255]
+            if total > best_total:
+                best_total = total
+        return best_total
 
     def packing_bound(uncovered):
         cand = uncovered
@@ -151,15 +163,18 @@ def solve_one(U, masks_in):
                 return
             forced = -1
             rarest_opts = None
+            rarest_len = 999
             mm = uncovered
             while mm:
                 b = mm & -mm
                 e = b.bit_length() - 1
                 opts = [i for i in cover[e] if masks[i] & uncovered]
-                if len(opts) == 1:
+                n_opts = len(opts)
+                if n_opts == 1:
                     forced = opts[0]
                     break
-                if rarest_opts is None or len(opts) < len(rarest_opts):
+                if n_opts < rarest_len:
+                    rarest_len = n_opts
                     rarest_opts = opts
                 mm ^= b
             if forced >= 0:
